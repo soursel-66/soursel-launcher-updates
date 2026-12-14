@@ -1,0 +1,68 @@
+name: Build SOURSEL LAUNCHER
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'SOURSEL_LAUNCHER_2_2_8_THEME_TEXT_CONTRAST_FIX.zip'
+      - '.github/workflows/build-launcher.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Extract launcher source
+        shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath "$env:GITHUB_WORKSPACE\SOURSEL_LAUNCHER_2_2_8_THEME_TEXT_CONTRAST_FIX.zip" -DestinationPath "$env:RUNNER_TEMP\launcher-source" -Force
+          $spec = Get-ChildItem -Path "$env:RUNNER_TEMP\launcher-source" -Filter "SourselLauncher.spec" -Recurse | Select-Object -First 1
+          if (-not $spec) { throw "SourselLauncher.spec was not found in the uploaded archive." }
+          "LAUNCHER_PROJECT_DIR=$($spec.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          Set-Location $env:LAUNCHER_PROJECT_DIR
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Build Windows launcher
+        shell: cmd
+        run: |
+          cd /d "%LAUNCHER_PROJECT_DIR%"
+          call build_windows.bat
+
+      - name: Verify build output
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:LAUNCHER_PROJECT_DIR "dist\SourselLauncher"
+          if (-not (Test-Path $output)) {
+            Get-ChildItem -Path (Join-Path $env:LAUNCHER_PROJECT_DIR "dist") -Recurse -ErrorAction SilentlyContinue
+            throw "Expected build folder was not created: $output"
+          }
+
+      - name: Package build
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:LAUNCHER_PROJECT_DIR "dist\SourselLauncher"
+          Compress-Archive -Path (Join-Path $output "*") -DestinationPath "$env:RUNNER_TEMP\SOURSEL_LAUNCHER_WINDOWS_BUILD.zip" -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SOURSEL-LAUNCHER-WINDOWS
+          path: ${{ runner.temp }}/SOURSEL_LAUNCHER_WINDOWS_BUILD.zip
+          if-no-files-found: error
+          retention-days: 14
